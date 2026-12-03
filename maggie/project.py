@@ -92,7 +92,7 @@ class Project:
         """
 
         # Make a Sylph sketch (paired.sylsp) of each sample.
-        ms.construct_sylphsp(self.config.read_links, self.config.sylsp_dir, self.config.real_read_prefix, t=threads,c=c)
+        ms.construct_sylphsp(self.config.read_links, self.config.sylsp_dir, self.config.real_reads_prefix, t=threads,c=c)
 
         # Sylph query and profile each sample.
         ms.sylph_profile(self.config.sylsp_dir, self.config.ecosystem_db, self.config.simulation_dir, 'repr', t=threads)
@@ -136,6 +136,7 @@ class Project:
         manifest.m.assembler_dir.apply(lambda x: os.makedirs(x, exist_ok=True) if not pd.isna(x) else None)
         manifest.m.binner_dir.apply(lambda x: os.makedirs(x, exist_ok=True))
         manifest.m.coverage_dir.apply(lambda x: os.makedirs(x,exist_ok=True) if not pd.isna(x) else None)
+        manifest.check()
         return manifest
 
     def query(self, 
@@ -275,7 +276,7 @@ class Project:
 
     def calculate_metrics(self,
             level, target, assembler, assembler_options, coverage, coverage_options, 
-            binner, binner_options, binning_mode, binner_set, task_hash
+            binner, binner_options, binning_mode, binner_set, task_hash, long_read_info
         ):
         assert level in ['genome-level', 'contig-level'], Exception('level must be "genome-level" or "contig-level".')
         manifest = Manifest(self.config.project_base)
@@ -286,7 +287,39 @@ class Project:
         assert len(task) == 1, Exception("Invalid task specification: more than one task matched description.")
         task = task.iloc[0]
 
-        if level == 'genome-level':
+        if level == 'genome-level' and long_read_info is None:
+            genome_metrics = self.genome_level_metrics(task, target, binning_mode)
+            genome_metrics.to_parquet(
+                join(task.binner_dir, 'genome_metrics.pqt')
+            )
+        elif level == 'genome-level' and long_read_info:
+            genome_metrics = self.long_read_genome_level_metrics(task, target, binning_mode, long_read_info)
+
+        genome_metrics.to_parquet(
+            join(task.binner_dir, 'genome_metrics.pqt')
+        )
+
+    def long_read_genome_level_metrics(self, task, target, binning_mode, long_read_info):
+            bintbl = ev.construct_binning_table(task)
+            qctbls = ev.construct_quality_control_tables(task)
+            read_count = parse_read_counts(self.config.read_counts)
+            read_count = read_count.loc[target].item()
+            ecodb = pd.read_csv(long_read_info)
+            spec = pd.read_csv(long_read_info)
+            spec = spec[spec.target == target]
+            genome_metrics = ev.construct_genome_metrics(bintbl, qctbls, read_count, ecodb, spec)
+            genome_metrics['is_isolate'] = True
+            genome_metrics['genome_length'] = genome_metrics.genome.map(
+                ecodb[['genome','Length']].set_index('genome').Length
+            )
+            asm = self.get_name(task.assembler, task.assembler_summary_name)
+            cov = self.get_name(task.coverage, task.coverage_summary_name)
+            bin = self.get_name(task.binner, task.binner_summary_name)
+            genome_metrics = genome_metrics.assign(
+                assembler=asm, coverage=cov, binner=bin, binning_mode=binning_mode, task_hash=task.task_hash, target=target
+            )
+            return genome_metrics
+    def genome_level_metrics(self, task, target, binning_mode):
             bintbl = ev.construct_binning_table(task)
             qctbls = ev.construct_quality_control_tables(task)
             read_count = parse_read_counts(self.config.read_counts)
@@ -294,21 +327,20 @@ class Project:
             ecodb = pd.read_csv(self.config.ecosystem_db_metadata)
             spec = pd.read_csv(join(self.config.simulation_dir, f'{target}_metagenome_spec.csv'))
             genome_metrics = ev.construct_genome_metrics(bintbl, qctbls, read_count, ecodb, spec)
+            genome_metrics = ev.add_genome_properties(genome_metrics, read_count, ecodb, spec)
             asm = self.get_name(task.assembler, task.assembler_summary_name)
             cov = self.get_name(task.coverage, task.coverage_summary_name)
             bin = self.get_name(task.binner, task.binner_summary_name)
             genome_metrics = genome_metrics.assign(
                 assembler=asm, coverage=cov, binner=bin, binning_mode=binning_mode, task_hash=task.task_hash, target=target
             )
-            genome_metrics.to_parquet(
-                join(task.binner_dir, 'genome_metrics.pqt')
-            )
+            return genome_metrics
 
     def get_name(self, tool, sname, bs=None):
         bs='('+'-'.join(bs)+')' if bs else ''
         return tool if sname == 1 else f'{tool}({sname}){bs}'
 
-    def run_evaluation(self, level, min_rc, min_pr):
+    def run_evaluation(self, level, min_rc, min_pr, isolates_only):
         manifest = Manifest(self.config.project_base)
         if level == 'genome-level':
             # Concat all the genome metrics 
@@ -326,4 +358,4 @@ class Project:
             # focus on for example, all binners, all refiners, refiner + the binners it relies on
 
             # run lmm
-            ev.fit_genome_level_model(mets, min_rc, min_pr, self.config.evaluation_dir)
+            ev.fit_genome_level_model(mets, min_rc, min_pr, self.config.evaluation_dir, isolates_only)
