@@ -10,6 +10,9 @@ import shutil
 import sys
 from subprocess import run as _run
 
+CLUSTER_PREFIX = Path("/insomnia001")
+LOCAL_PREFIX = Path(os.environ.get("INSOMNIA_MOUNT", "~/insomnia001")).expanduser()
+
 def bamok(bam_path: str) -> bool:
     result = _run(
         ["samtools", "quickcheck", bam_path],
@@ -195,3 +198,25 @@ def tupleize(obj):
     if isinstance(obj, list):
         return tuple(tupleize(item) for item in obj)
     return obj
+
+def resolve_path(p, must_exist=False):
+    if p == []:
+        return list()
+    """Map a hardcoded cluster path to the local mount when not on the cluster."""
+    p = Path(p).expanduser()
+
+    try:
+        rel = p.relative_to(CLUSTER_PREFIX)
+    except ValueError:
+        return p                      # not a cluster path, leave it alone
+
+    if CLUSTER_PREFIX.exists():       # on the cluster (or /insomnia001 resolves locally)
+        out = p
+    else:                             # on the Mac via the mount
+        out = LOCAL_PREFIX / rel
+
+    if must_exist and not out.exists():
+        raise FileNotFoundError(
+            f"{out} not found. Is the sshfs mount up? (mapped from {p})"
+        )
+    return out
