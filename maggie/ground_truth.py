@@ -45,7 +45,7 @@ def load_blast_results(file):
             'pident', 'nident', 'aln_length'
         ]
     hits['ref'] = hits.ref.apply(lambda x: x.replace('.fa',''))
-    hits['genome'] = hits.ref.apply(lambda x: x.split('_')[0])
+    hits['genome'] = hits.ref.apply(lambda x: '_'.join(x.split('_')[:-1]))
     return hits
 
 def construct_ground_truth(
@@ -56,7 +56,6 @@ def construct_ground_truth(
     asm_tasks = tasks[['target', 'simulation_dir', 'assembler_dir']].drop_duplicates()
     for i in range(len(asm_tasks)):
         t = asm_tasks.iloc[i,:]
-        print(t.target)
         if path_to_genomes:
             genomes = glob.glob(join(path_to_genomes, f'{t.target}/*.fasta.gz'))
         else:
