@@ -1,4 +1,5 @@
 import glob
+import json
 from pathlib import Path
 from .tasks import quality_control as qc
 from os.path import join, exists, basename
@@ -206,17 +207,17 @@ def construct_genome_metrics(binning_table, qctbls, read_count, ecodb, spec):
         # why left: each genome assigned a representative bin, we care about that. 
         # We do not care (per se) about bins not assigned to be representative, hence left.
         metrics = pd.merge(metrics, tbl, left_on='representative_bin',right_on='bin', how='left')
-
-    # add other genome properties
-    metrics = add_genome_properties(metrics, read_count, ecodb, spec)
     return metrics
 
 def recoverable_set(metrics, min_rc, min_pr):
     import pandas as pd
+    if (~metrics.is_isolate).any():
+        print("Warning: Evaluating on non-isolates (results may be inflated).")
     # Determine which genomes are in the recoverable set. Any genome in any target that is
     # above min_rc and min_pr is considered recovered. Once we've found each such genome, 
     # we than make the (target, genome) set non-redundant. We now have a list of (target, genome)
     # pairs where we know that this pair was recoverable in at least one pipeline.
+
     recovered_genomes = metrics.groupby(['binning_mode', 'binner', 'assembler', 'target', 'genome']).filter(
         lambda x: (x[x.metric == 'cov_rc'].value.item() >= min_rc) and (x[x.metric == 'cov_pr'].value.item() >= min_pr)
     )[['target', 'genome']].drop_duplicates()
@@ -252,12 +253,27 @@ def add_genome_properties(metrics, read_count, ecodb, spec):
     metrics['n_strains'] = n_strains[metrics.genome.values].reset_index(drop=True)
     return metrics
 
-def fit_genome_level_model(metrics, min_rc, min_pr, eval_dir):
+def fit_genome_level_model(metrics, min_rc, min_pr, eval_dir, isolates_only):
+    if isolates_only:
+        metrics = metrics[metrics.is_isolate]
     metrics, rcvst = recoverable_set(metrics, min_rc, min_pr)
     metrics.to_parquet(join(eval_dir, 'rcvst_genome_metrics.pqt'))
     rcvst.to_parquet(join(eval_dir, 'rcvst.pqt'))
+    recoverable_set_stats(rcvst, join(eval_dir, 'rcvst_stats.json'))
     run_R_script('model_pipelines', join(eval_dir, 'rcvst_genome_metrics.pqt'), eval_dir)
 
+def recoverable_set_stats(df, json_outfile):
+    n_genomes = len(df['genome'].unique())
+    n_target_x_genomes = len(df[['genome', 'target']].drop_duplicates())
+    genomes_per_target = list()
+    dat = df.groupby('target').genome.nunique()
+    for idx in dat.index:
+        genomes_per_target .append((idx, int(dat[idx])))
+    payload = {
+        'n_genomes': n_genomes, 'n_target_x_genomes': n_target_x_genomes, 'genomes_per_target': genomes_per_target 
+    }
+    with open(json_outfile, 'w') as f:
+        json.dump(payload, f, indent=4)
 
 def evaluate_pipelines(self, precision, recall, plots=False):
     # Write the set of recoverable genome scores to a csv for analysis in R
