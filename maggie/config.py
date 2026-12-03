@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, asdict, fields
 from collections import defaultdict
 from pathlib import Path
 import yaml
-from .utils import tupleize
+from .utils import tupleize, resolve_path
 from .tasks import quality_control, assembly, binning
 
 
@@ -56,6 +56,10 @@ class Config:
             if k not in data and k != 'simulate':
                 data[k] = []
         o = cls(**data)
+
+        o.project_base = resolve_path(o.project_base)
+        o.ecosystem_db = resolve_path(o.ecosystem_db)
+        o.samples_dir = resolve_path(o.samples_dir)
         o.read_counts = join(o.project_base, o.read_counts)
         return o
 

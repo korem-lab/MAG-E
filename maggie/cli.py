@@ -5,6 +5,7 @@ from sys import exit
 from typer.core import TyperGroup
 from pathlib import Path
 from .project import Project
+from .utils import resolve_path
 
 class OrderedGroup(TyperGroup):
     def list_commands(self, ctx):
@@ -27,7 +28,7 @@ def add_new_project_to_cache(name, directory):
         df.loc[len(df)] = [name, directory, False]
     df.to_csv(cache_name, sep='\t', index=None)
 
-def set_project_to_current(name):
+def set_current(name):
     import pandas as pd
     MAGE_dir = Path(__file__).parent.parent
     cache_name = join(MAGE_dir, '.project_cache.tsv')
@@ -46,6 +47,7 @@ def _get_project(name):
     MAGE_dir = Path(__file__).parent.parent
     cache_name = join(MAGE_dir, '.project_cache.tsv')
     df = pd.read_csv(cache_name, sep='\t')
+    df.directory = df.directory.apply(resolve_path)
     # grabbing a specific project
     if name:
         assert (df.name == name).any(), Exception(f"{name} is not the name of a project in the cache.") # project should be valid
@@ -64,7 +66,7 @@ def initialize_project(
     assert use_api in ['yes', 'no', 'when_possible']
     Project.create_empty(name, directory, use_api)
     add_new_project_to_cache(name, directory/name)
-    set_project_to_current(name)
+    set_current(name)
 
 @app.command()
 def get_project():
@@ -77,7 +79,7 @@ def set_project(
     name: str = typer.Argument(..., help="MAG-E will operate on this project.")
 ):
     "Changes the current project to the one specified."
-    set_project_to_current(name)
+    set_current(name)
 
 @app.command()
 def reset_cache():
@@ -292,7 +294,8 @@ def calculate_metrics(
     refiner_options: str = typer.Option('default', help='CLI option string'),
     binner_set: str = typer.Option(None, help='String specifying the binner set for refiners.'),
     task_hash: str = typer.Option(None, help='Hash name of the task'),
-    project_name: str = typer.Option(None, help='The name of an initialized MAG-E project')
+    project_name: str = typer.Option(None, help='The name of an initialized MAG-E project'),
+    long_read_genome_info: str = typer.Option(None, help='Path to long read genome info.')
 ):
     if refiner:
         binner = refiner
@@ -302,7 +305,7 @@ def calculate_metrics(
     project = Project.load(directory)
     project.calculate_metrics(
         level, target, assembler, assembler_options, coverage, coverage_options, 
-        binner, binner_options, binning_mode, binner_set, task_hash
+        binner, binner_options, binning_mode, binner_set, task_hash, long_read_genome_info
     )
 
 @app.command()
@@ -310,11 +313,12 @@ def evaluate(
     level: str = typer.Argument(...,help='Either genome-level or contig-level.'),
     precision: float = typer.Option(0.9, help='Minimum MAG-E precision for the recoverable set.'),
     recall: float = typer.Option(0.7, help='Minimum MAG-E recall for the recoverable set.'),
+    isolates_only: bool = typer.Option(True, help='True: Only eval on isolates. False: Eval on isolates and MAGs.'),
     project_name: str = typer.Option(None, help='The name of an initialized MAG-E project')
 ):
     _, directory = _get_project(project_name)
     project = Project.load(directory)
-    project.run_evaluation(level, precision, recall)
+    project.run_evaluation(level, precision, recall, isolates_only)
 
 
 @app.command()
