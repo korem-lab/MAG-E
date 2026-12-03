@@ -28,6 +28,50 @@ KENT_PALETTE_DICT = dict(zip(KENT_PALETTE_KEY, KENT_PALETTE))
 KENT_PALETTE_DICT['all'] = sns.color_palette('Set2', 3)[0]
 KENT_PALETTE_DICT['single'] = sns.color_palette('Set2', 3)[1]
 
+GHERIG_MARKER=['o', 'X', 's', '^']
+GHERIG_MARKER_KEY=['single', 'all', 'MEGAHIT', 'metaSPAdes']
+GHERIG_MARKER_DICT=dict(zip(GHERIG_MARKER_KEY, GHERIG_MARKER))
+GHERIG_PALETTE_KEY = [
+    'MaxBin2', 'VAMB', 'CONCOCT', 'METABAT2', 'SemiBin2', 'COMEBin', 'single', 'all' 
+]
+GHERIG_PALETTE = sns.color_palette('Set3', len(GHERIG_PALETTE_KEY))
+GHERIG_PALETTE_DICT = dict(zip(GHERIG_PALETTE_KEY, GHERIG_PALETTE))
+GHERIG_PALETTE_DICT['all'] = sns.color_palette('Set2', 3)[0]
+GHERIG_PALETTE_DICT['single'] = sns.color_palette('Set2', 3)[1]
+
+def plot_gherig_model(emmeans, by, y_name, order, hue_order):
+    
+    # filter emmeans
+    if by=='assembler':
+        strip_hue = 'binner'
+        strip_style = 'binning_mode'
+    elif by=='binner':
+        strip_hue = 'binning_mode'
+        strip_style = 'assembler'
+    elif by=='binning_mode':
+        strip_hue = 'binner'
+        strip_style = 'assembler'
+    else:
+        Exception('not valid by')
+    ax = None
+    for i, cat in enumerate(sorted(emmeans[strip_style].unique())):
+        print('marker',cat, GHERIG_MARKER_DICT[cat])
+        ax=sns.swarmplot(
+            x=emmeans[emmeans[strip_style]==cat][by], 
+            y=emmeans[emmeans[strip_style]==cat].emmean, 
+            hue=emmeans[emmeans[strip_style]==cat][strip_hue], 
+            order=order,
+            hue_order=hue_order,
+            palette=GHERIG_PALETTE_DICT,
+            ax=ax,
+            marker=GHERIG_MARKER_DICT[cat],dodge=True,
+            s=4.5, linewidth=0.5, edgecolor='black',
+            legend=True if i == 0 else False
+        )
+    ax.set_xlabel('Binners' if by =='binner' else 'Binning Mode' if by =='binning_mode' else 'Assembler')
+    ax.set_ylabel(y_name)
+    return ax
+
 def plot_kent_model(emmeans, by, y_name, order, hue_order):
     
     # filter emmeans
