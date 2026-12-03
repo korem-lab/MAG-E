@@ -4,7 +4,7 @@ from itertools import product
 import hashlib
 import ast
 import json
-from .utils import flatten
+from .utils import flatten, resolve_path
 
 cols = [
     'assembler', 'assembler_options', 'coverage', 'coverage_options', 
@@ -45,13 +45,14 @@ class Manifest():
         self.manifest_fl = join(project_base, 'manifest.csv')
         if exists(self.manifest_fl):
             self.read()
-            self.check()
+            self.check(write_jsons=False)
         else:
             self.m = pd.DataFrame(columns=cols)
 
-    def check(self):
+    def check(self, write_jsons=True):
         assert(self.m.notna().all().all())
         assert(not self.m.empty)
+        self.task_checks(write_jsons)
 
     def sync(self, cfg):
         prodcols = [
@@ -98,8 +99,7 @@ class Manifest():
 
         self.add_sample_list(cfg)
         self.add_task_hash()
-
-        self.check()
+        self.check(write_jsons=False) # just make sure present jsons are good
         self.write()
 
     def read(self):
@@ -108,13 +108,58 @@ class Manifest():
         if 'qctools' in df.columns:
             df.qctools = df.qctools.apply(ast.literal_eval)
         self.m = df
+        for dr in ['assembler_dir', 'coverage_dir', 'binner_dir', 'simulation_dir']:
+            self.m[dr] = self.m[dr].apply(resolve_path).astype(str)
+
 
     def write(self):
         self.m.to_csv(self.manifest_fl)
 
+    def task_checks(self, write=True):
+        def check_or_build(_m, dir):
+            for i in _m.index:
+                t = _m.iloc[i,:]
+                if exists(join(t[dir], '.task_check.json')):
+                    with open(join(t[dir], '.task_check.json')) as f:
+                        assert json.load(f) == t.to_dict()
+                elif write:
+                    t.to_json(join(t[dir], '.task_check.json'))
+        # assembler
+        check_or_build(self.m[['assembler','assembler_options','target','assembler_dir',
+            'assembler_summary_name','assembler_task_id']], 'assembler_dir')
+        # coverage
+        check_or_build(self.m[['assembler','assembler_options','coverage', 'coverage_options', 
+            'target','assembler_dir','coverage_dir','assembler_summary_name','assembler_task_id',
+            'coverage_task_id', 'coverage_summary_name']], 'coverage_dir')
+        # binner
+        check_or_build(self.m[['assembler','assembler_options','coverage', 'coverage_options', 
+            'binner', 'binner_options', 'binning_mode', 'target','assembler_dir','coverage_dir', 'binner_dir',
+            'assembler_summary_name','assembler_task_id', 'coverage_task_id', 'coverage_summary_name',
+            'binner_summary_name', 'binner_task_id', 'samples']], 'binner_dir')
+
+
     def add_task_hash(self):
+        def canon(v):
+            if v is None or v is pd.NA or v is pd.NaT:
+                return ""
+            if isinstance(v, float):
+                if math.isnan(v):
+                    return ""
+                if v.is_integer():
+                    return str(int(v))      # 1.0 -> "1"
+                return repr(v)
+            if isinstance(v, pd.Timestamp):
+                return v.isoformat()
+            return str(v)
+
+        def hash_rows(df, cols):
+            cols = sorted(cols)
+            return [
+                hashlib.sha256("\x1f".join(canon(r[c]) for c in cols).encode("utf-8")).hexdigest()
+                for r in df[cols].to_dict("records")
+            ]
         cols = list(set(self.m.columns) - {'task_hash'})
-        self.m['task_hash'] = self.m.apply(lambda x: hashlib.sha256(json.dumps(x[cols].to_dict(), sort_keys=True).encode()).hexdigest(), axis=1)
+        self.m['task_hash'] = hash_rows(self.m, cols)
 
     def fill(self, taskcols, idcol):
         self.m[idcol] = fill(self.m, taskcols, idcol)
